@@ -104,6 +104,12 @@ public class SyncService
                     if (File.Exists(filePath))
                     {
                         Console.WriteLine($"Downloaded successfully");
+                        await ArtworkService.EmbedIntoMp3(
+                            filePath,
+                            artworkPath,
+                            track.Title,
+                            artist
+                        );
                         if (manifest.FailedDownloads.ContainsKey(track.Id))
                             manifest.FailedDownloads[track.Id].InPlaylists.Remove(playlist.Id);
 
@@ -171,8 +177,8 @@ public class SyncService
     private IAsyncEnumerable<Track> GetTracks(TrackedPlaylist playlist)
     {
         if (playlist.Id == ManifestStore.LikedPlaylistId)
-            return _soundcloud.Users.GetLikedTracksAsync(_profileUrl).Take(5);
-        // return _soundcloud.Users.GetLikedTracksAsync(_profileUrl);
+            // return _soundcloud.Users.GetLikedTracksAsync(_profileUrl).Take(5);
+            return _soundcloud.Users.GetLikedTracksAsync(_profileUrl);
 
         // return _soundcloud.Playlists.GetTracksAsync(playlist.PermalinkUrl).Take(5);
         return _soundcloud.Playlists.GetTracksAsync(playlist.PermalinkUrl);
@@ -433,8 +439,11 @@ public class SyncService
         }
     }
 
-    public async Task<int> DownloadFailedTracksWithFallbackAsync(Manifest manifest, string manifestPath,
-        Action<string, string, string, int, int, int>? onProgress = null)
+    public async Task<int> DownloadFailedTracksWithFallbackAsync(
+        Manifest manifest,
+        string manifestPath,
+        Action<string, string, string, int, int, int>? onProgress = null
+    )
     {
         if (manifest.FailedDownloads.Count == 0)
         {
@@ -457,14 +466,18 @@ public class SyncService
             var scUrl = track.SoundCloudUrl;
             if (string.IsNullOrEmpty(scUrl))
             {
-                Console.WriteLine($"  Skipping {track.Title} (ID {trackId}): no SoundCloudUrl in manifest");
+                Console.WriteLine(
+                    $"  Skipping {track.Title} (ID {trackId}): no SoundCloudUrl in manifest"
+                );
                 continue;
             }
 
             var filePath = Path.Combine(_tracksPath, track.FileName);
             if (File.Exists(filePath))
             {
-                Console.WriteLine($"  {track.Title} already exists on disk, removing from FailedDownloads");
+                Console.WriteLine(
+                    $"  {track.Title} already exists on disk, removing from FailedDownloads"
+                );
                 manifest.FailedDownloads.Remove(trackId);
                 ManifestStore.Save(manifest, manifestPath);
                 continue;
@@ -485,7 +498,7 @@ public class SyncService
                         RedirectStandardError = true,
                         UseShellExecute = false,
                         CreateNoWindow = true,
-                    }
+                    },
                 };
 
                 var stderrBuilder = new System.Text.StringBuilder();
@@ -501,15 +514,28 @@ public class SyncService
                     // [download]  45.6% of ~3.45MiB at 1.23MiB/s ETA 00:02
                     if (errLine.Contains("%"))
                     {
-                        var match = System.Text.RegularExpressions.Regex.Match(errLine,
-                            @"(\d+(?:\.\d+)?)%");
-                        if (match.Success && double.TryParse(
+                        var match = System.Text.RegularExpressions.Regex.Match(
+                            errLine,
+                            @"(\d+(?:\.\d+)?)%"
+                        );
+                        if (
+                            match.Success
+                            && double.TryParse(
                                 match.Groups[1].Value,
                                 System.Globalization.NumberStyles.Any,
                                 System.Globalization.CultureInfo.InvariantCulture,
-                                out var pct))
+                                out var pct
+                            )
+                        )
                         {
-                            onProgress?.Invoke(track.Title, track.Artist, track.ArtworkPath, 1, (int)pct, totalCount);
+                            onProgress?.Invoke(
+                                track.Title,
+                                track.Artist,
+                                track.ArtworkPath,
+                                1,
+                                (int)pct,
+                                totalCount
+                            );
                         }
                     }
                 }
@@ -520,6 +546,12 @@ public class SyncService
                 if (process.ExitCode == 0 && File.Exists(filePath))
                 {
                     Console.WriteLine($"  Successfully downloaded {track.Title} via yt-dlp");
+                    await ArtworkService.EmbedIntoMp3(
+                        filePath,
+                        track.ArtworkPath,
+                        track.Title,
+                        track.Artist
+                    );
 
                     // Remove from FailedDownloads
                     manifest.FailedDownloads.Remove(trackId);
@@ -548,13 +580,37 @@ public class SyncService
                         Console.WriteLine(stderr);
 
                     // Try klickaud.org as a second fallback
-                    onProgress?.Invoke(track.Title, track.Artist, track.ArtworkPath, 2, 0, totalCount);
+                    onProgress?.Invoke(
+                        track.Title,
+                        track.Artist,
+                        track.ArtworkPath,
+                        2,
+                        0,
+                        totalCount
+                    );
                     using var klickaud = new KlickaudDownloader();
-                    var klickaudOk = await klickaud.TryDownloadAsync(scUrl, filePath,
-                        percent => onProgress?.Invoke(track.Title, track.Artist, track.ArtworkPath, 2, percent, totalCount));
+                    var klickaudOk = await klickaud.TryDownloadAsync(
+                        scUrl,
+                        filePath,
+                        percent =>
+                            onProgress?.Invoke(
+                                track.Title,
+                                track.Artist,
+                                track.ArtworkPath,
+                                2,
+                                percent,
+                                totalCount
+                            )
+                    );
                     if (klickaudOk)
                     {
                         Console.WriteLine($"  Successfully downloaded {track.Title} via klickaud");
+                        await ArtworkService.EmbedIntoMp3(
+                            filePath,
+                            track.ArtworkPath,
+                            track.Title,
+                            track.Artist
+                        );
                         manifest.FailedDownloads.Remove(trackId);
 
                         foreach (var plId in track.InPlaylists)
